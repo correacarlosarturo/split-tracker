@@ -15,7 +15,7 @@ const num=v=>{const x=parseFloat(String(v).replace(',','.'));return isFinite(x)?
 const fmtKg=x=>(Math.round(x*100)/100).toString();
 const exById=id=>EX.find(e=>e.id===id);
 
-const state={sessions:{},real:false,tab:'stats',date:todayStr(),draft:null,dirty:false,wr:'1M',ar:'Week',sel:null,sync:'connecting',confirmDel:false};
+const state={sessions:{},real:false,tab:'stats',date:todayStr(),draft:null,dirty:false,wr:'1M',ar:'Week',sel:null,sync:'connecting',confirmDel:false,rr:{from:addDays(todayStr(),-6),to:todayStr()}};
 let sampleCache=null;
 /* ---------- local-first data layer + GitHub sync ---------- */
 const LS_CO='split-coach-v1',LS_CS='split-coach-shas-v1';
@@ -25,12 +25,22 @@ const LS_S='split-sessions-v2',LS_SA='split-sessions-at-v1',LS_Q='split-queue-v1
 const BUILD='__BUILD__';
 const DATE_RE=/^\d{4}-\d{2}-\d{2}$/,FILE_RE=/^\d{4}-\d{2}-\d{2}\.json$/,REPO_RE=/^(?!\.{1,2}\/)[\w.-]+\/(?!\.{1,2}$)[\w.-]+$/;
 const dayOf=id=>DAYS.find(x=>x.id===id)||null;
+const RESTS=['sick','rest'],RESTNAME={sick:'Sick',rest:'Rest'};
 const lsGet=(k,d)=>{try{const v=localStorage.getItem(k);return v?JSON.parse(v):d;}catch(e){return d;}};
 const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));return true;}catch(e){return false;}};
 /* Every session that enters the app (phone storage, sync, backup import) goes through here.
    Unknown fields are dropped and every value gets the type the renderers expect. */
 function cleanSession(date,v){
-  if(!DATE_RE.test(date)||!v||typeof v!=='object'||Array.isArray(v)||!dayOf(v.day))return null;
+  if(!DATE_RE.test(date)||!v||typeof v!=='object'||Array.isArray(v))return null;
+  /* a sick or rest day holds no lifts and no plan day: it only says that no workout was expected */
+  if(RESTS.includes(v.rest)){
+    const o={date,rest:v.rest,entries:{}},bw=num(v.bw);
+    if(bw!==null&&bw>0)o.bw=bw;
+    if(typeof v.notes==='string'&&v.notes.trim())o.notes=v.notes.trim();
+    if(typeof v.savedAt==='string'&&!isNaN(Date.parse(v.savedAt)))o.savedAt=v.savedAt;
+    return o;
+  }
+  if(!dayOf(v.day))return null;
   const src=v.entries;if(!src||typeof src!=='object'||Array.isArray(src))return null;
   const out={date,day:v.day,entries:{}};
   for(const id of Object.keys(src)){
@@ -255,6 +265,23 @@ const skipOnly=s=>!s.bw&&!s.notes&&(Object.values(s.entries||{}).length>0||s.hom
    it does not count in Stats, does not move the plan along and does not mark its day as done. */
 const hasLogged=s=>Object.values((s&&s.entries)||{}).some(e=>e&&e.skipped!==true&&(e.sets||[]).some(x=>x&&x.reps>0));
 function realList(){return Object.keys(state.sessions).sort().map(k=>state.sessions[k]).filter(hasLogged);}
+/* Sick and rest days. They are stored like any day (sessions/DATE.json with "rest") so sync, backup and import need nothing new.
+   They are not workouts and never touch the plan: the next day in the split is still the one after your last real workout. */
+const restOf=s=>s&&RESTS.includes(s.rest)?s.rest:null;
+const restAt=date=>restOf(state.sessions[date]);
+const restDates=()=>Object.keys(state.sessions).filter(k=>restOf(state.sessions[k])).sort();
+function restRanges(){
+  const out=[];
+  for(const k of restDates()){const kind=state.sessions[k].rest,l=out[out.length-1];if(l&&l.kind===kind&&addDays(l.to,1)===k){l.to=k;l.n++;}else out.push({from:k,to:k,kind,n:1});}
+  return out;
+}
+const plural=(n,w)=>n+' '+w+(n===1?'':'s');
+/* days (oldest first) from a to b, both included. Empty when the range is backwards or longer than 60 days. */
+function dateSpan(a,b){
+  if(!DATE_RE.test(a||'')||!DATE_RE.test(b||'')||a>b)return[];
+  const out=[];for(let d=a;d<=b&&out.length<=60;d=addDays(d,1))out.push(d);
+  return out.length>60?[]:out;
+}
 
 /* ---------- sample week so the page is complete at rest ---------- */
 function sampleSessions(){
@@ -341,8 +368,8 @@ function setHome(d,on){
 function initDraft(date){
   state.date=date;state.confirmDel=false;
   const ex=state.sessions[date];
-  if(ex){state.draft=JSON.parse(JSON.stringify(ex));state.draft.bw=ex.bw||'';state.draft.notes=ex.notes||'';state.draft.entries=state.draft.entries||{};if(ex.home)setHome(state.draft,true);}
-  else state.draft=blankDraft(date,(state.draft&&!state.sessions[state.draft.date]&&state.draft.day)||suggestedDay());
+  if(ex&&!restOf(ex)){state.draft=JSON.parse(JSON.stringify(ex));state.draft.bw=ex.bw||'';state.draft.notes=ex.notes||'';state.draft.entries=state.draft.entries||{};if(ex.home)setHome(state.draft,true);}
+  else{state.draft=blankDraft(date,(state.draft&&!state.sessions[state.draft.date]&&state.draft.day)||suggestedDay());if(ex){state.draft.bw=ex.bw||'';state.draft.notes=ex.notes||'';}}
   state.dirty=false;
 }
 function cleanDraft(){
@@ -354,6 +381,9 @@ function cleanDraft(){
     const sets=(d.entries[id].sets||[]).map(s=>s?{kg:num(s.kg),reps:num(s.reps)}:null).filter(s=>s&&s.reps>0&&s.kg!==null&&s.kg>=0);
     if(sets.length){out.entries[id]={sets};const al=d.entries[id].alt;if(al&&altsFor(ex.k).some(x=>x.id===al))out.entries[id].alt=al;const r=num(d.entries[id].rpe);if(r)out.entries[id].rpe=r;}
   }
+  /* a sick or rest day stays one until a real workout is logged on it; a weigh-in or note does not clear it */
+  const rk=restAt(d.date);
+  if(rk&&!hasLogged(out)){const o={date:d.date,rest:rk,entries:{},savedAt:out.savedAt};if(out.bw)o.bw=out.bw;if(out.notes)o.notes=out.notes;return o;}
   return out;
 }
 /* one workout is stored per date: a draft for another day must never replace a day that already has logged sets */
@@ -369,7 +399,7 @@ function scheduleAuto(){backupDraft();clearTimeout(autoT);refreshStatus();autoT=
 async function autoSave(){
   clearTimeout(autoT);if(!state.dirty||saving)return;
   const d=cleanDraft();
-  if(!Object.keys(d.entries).length&&!d.bw&&!d.notes&&!d.home){
+  if(!Object.keys(d.entries).length&&!d.bw&&!d.notes&&!d.home&&!d.rest){
     const old=state.sessions[d.date];
     if(old&&skipOnly(old)){saving=true;try{await db.doc('sessions/'+d.date).delete();state.dirty=false;clearBackup();state.lastLocal=hhmm();refreshStatus();try{renderStats();}catch(e){}}catch(e){}saving=false;}
     return;
@@ -379,13 +409,14 @@ async function autoSave(){
   try{
     await db.doc('sessions/'+d.date).set(d);
     state.dirty=false;clearBackup();state.lastLocal=hhmm();refreshStatus();try{renderStats();}catch(e){}
+    updateSickSwitch();
   }catch(e){stamp('Save failed: phone storage is blocked or full');}
   saving=false;
 }
 async function saveDraft(){
   const d=cleanDraft();
   if(clashes(d)){toast('Not saved: '+fmtDate(d.date)+' already has a '+state.sessions[d.date].day+' workout. Change the date to log '+d.day+'.');return;}
-  if(!Object.keys(d.entries).length&&!d.bw){toast('Enter reps for at least one set first.');return;}
+  if(!Object.keys(d.entries).length&&!d.bw&&!d.rest){toast('Enter reps for at least one set first.');return;}
   try{
     await db.doc('sessions/'+d.date).set(d);
     state.dirty=false;state.confirmDel=false;clearBackup();clearTimeout(autoT);state.lastLocal=hhmm();schedSync(300);
@@ -393,12 +424,75 @@ async function saveDraft(){
   }catch(e){toast('Save failed ('+(e.code||'error')+'). Try again.');}
 }
 async function deleteSession(){
-  if(!state.sessions[state.date])return;
+  if(!state.sessions[state.date]||restOf(state.sessions[state.date]))return;
   if(!state.confirmDel){state.confirmDel=true;renderLog();return;}
   try{
     await db.doc('sessions/'+state.date).delete();
     clearBackup();toast('Session deleted');initDraft(state.date);renderAll();
   }catch(e){toast('Delete failed ('+(e.code||'error')+').');}
+}
+
+/* ---------- sick and rest days ---------- */
+/* Marks every date as sick or rest in one go. A date that already has a logged workout is never touched. */
+async function markRest(dates,kind){
+  if(!RESTS.includes(kind))return{marked:0,kept:0};
+  if(state.dirty)await autoSave();
+  const now=new Date().toISOString();let marked=0,kept=0;
+  for(const date of dates){
+    const old=state.sessions[date];
+    if(hasLogged(old)){kept++;continue;}
+    if(old&&old.rest===kind)continue;
+    const s={date,rest:kind,entries:{},savedAt:now};
+    if(old&&old.bw)s.bw=old.bw;if(old&&old.notes)s.notes=old.notes;
+    state.sessions[date]=s;queue(date,'put');marked++;
+  }
+  if(marked){
+    state.real=true;
+    if(!(await persistSessions()))toast('Save failed: phone storage is blocked or full');
+    schedSync(300);
+  }
+  refreshAfterRest();
+  return{marked,kept};
+}
+/* Clears sick or rest marks. A weigh-in or note on that day stays, as an empty day. */
+async function clearRest(dates){
+  let n=0;
+  for(const date of dates){
+    const old=state.sessions[date];if(!restOf(old))continue;
+    if(old.bw||old.notes){const s={date,day:suggestedDay(),entries:{},savedAt:new Date().toISOString()};if(old.bw)s.bw=old.bw;if(old.notes)s.notes=old.notes;state.sessions[date]=s;queue(date,'put');}
+    else{delete state.sessions[date];queue(date,'del');}
+    n++;
+  }
+  if(n){state.real=Object.keys(state.sessions).length>0;await persistSessions();schedSync(300);}
+  refreshAfterRest();
+  return n;
+}
+function refreshAfterRest(){
+  if(!state.dirty){const y=window.scrollY;initDraft(state.date);renderAll();window.scrollTo(0,y);}else{renderStats();renderLog();}
+  refreshStatus();
+}
+/* training on a sick day replaces the mark: update the switch without redrawing the page under the keyboard */
+function updateSickSwitch(){
+  const b=$('#b-sick');if(!b||!state.draft)return;const rk=restAt(state.draft.date);
+  b.setAttribute('aria-checked',rk==='sick'?'true':'false');
+  const em=b.querySelector('em');if(em)em.textContent=sickHint(rk);
+}
+const sickHint=rk=>rk==='sick'?'Marked as a sick day. Your plan waits for you':rk==='rest'?'Marked as a rest day. Tap to mark it sick instead':'Not training? One tap, and the plan waits for you';
+const todayWhen=date=>date===todayStr()?'today':'on '+fmtDate(date);
+async function toggleSick(){
+  const date=state.date;
+  if(restAt(date)==='sick'){await clearRest([date]);toast('Sick day removed');return;}
+  const r=await markRest([date],'sick');
+  toast(r.kept?fmtDate(date)+' already has a workout.':'Sick '+todayWhen(date)+'. Your plan waits for you.');
+}
+async function markRange(kind){
+  const days=dateSpan(state.rr.from,state.rr.to);if(!days.length)return;
+  const r=await markRest(days,kind);
+  toast(r.kept?plural(r.marked,'day')+' marked '+kind+'. '+plural(r.kept,'day')+' with a workout left alone.':plural(r.marked,'day')+' marked '+kind+'. Your plan waits for you.');
+}
+async function clearRange(){
+  const days=dateSpan(state.rr.from,state.rr.to);if(!days.length)return;
+  const n=await clearRest(days);toast(n?plural(n,'day')+' cleared.':'No sick or rest days in that range.');
 }
 
 /* ---------- body map ---------- */
@@ -433,10 +527,11 @@ function renderLog(){
   const real=state.sessions,now=Date.now(),H=heat(real,now,7);
   const prim={};exs.forEach(e=>{for(const m in e.m)if(e.m[m]>=.8)prim[m]=1;});
   const ready=Object.keys(prim).map(m=>`<span class="chip st-${H[m].st}"><i></i>${MUSCLES[m]}<b>${H[m].st==='idle'||H[m].st==='ready'?'ready':'~'+Math.ceil(H[m].rem)+' h'}</b></span>`).join('');
-  const exists=!!state.sessions[d.date];
+  const exists=!!state.sessions[d.date]&&!restAt(d.date),rk=restAt(d.date);
   let h=`<section class="card head"><div class="row"><label class="fld"><span>Date</span><input type="date" id="f-date" value="${esc(d.date)}"></label><label class="fld"><span>Body weight, kg</span><input type="text" inputmode="decimal" id="f-bw" value="${esc(d.bw||'')}" placeholder="optional"></label></div>
   <div class="days" role="tablist">${DAYS.map(x=>`<button class="daybtn${x.id===d.day?' on':''}" data-day="${x.id}"><b>${x.id}</b><span>${x.name}</span>${x.id===suggestedDay()&&!exists?'<em>next</em>':''}</button>`).join('')}</div>
   ${exs.some(e=>HOME[e.k])?`<button type="button" class="homesw" id="b-home" role="switch" aria-checked="${d.home?'true':'false'}"><span><b>Train at home</b><em>${d.home?'Dumbbells, kettlebells and bodyweight, today only':'Swap every lift to a home version, today only'}</em></span><i aria-hidden="true"></i></button>`:''}
+  <button type="button" class="homesw sicksw" id="b-sick" role="switch" aria-checked="${rk==='sick'?'true':'false'}"><span><b>Sick ${todayWhen(d.date)}</b><em>${sickHint(rk)}</em></span><i aria-hidden="true"></i></button>
   <p class="sub">${day.wd} template. ${day.tag}. About ${dayStats(day.id).sets} sets, ${dayStats(day.id).min} min.</p>
   <div class="ready"><span class="lbl">Muscles for this day if you train now</span>${ready}</div></section>`;
   {const co=state.coach&&state.coach[d.date];if(co&&co.summary)h+=`<section class="card coachnote"><h3 class="sec">Coach · for today</h3><p>${esc(co.summary)}</p></section>`;}
@@ -455,9 +550,22 @@ function renderLog(){
   }).join('');
   h+=`<section class="card"><label class="fld"><span>Session notes</span><textarea id="f-notes" rows="2" placeholder="Sleep, how it felt, anything Claude should know">${esc(d.notes||'')}</textarea></label>
   <div class="actions"><button class="btn primary" id="b-save">${exists?'Update session':'Save session'}</button>${exists?`<button class="btn ghost danger" id="b-del">${state.confirmDel?'Tap again to delete':'Delete session'}</button>`:''}</div></section>`;
-  const recent=Object.keys(state.sessions).sort().reverse().slice(0,6);
+  const recent=Object.keys(state.sessions).filter(k=>!restOf(state.sessions[k])).sort().reverse().slice(0,6);
   h+=`<section class="card"><h3 class="sec">Recent sessions</h3>${recent.length?`<div class="recent">${recent.map(k=>`<button class="rbtn" data-load="${k}"><b>${fmtDate(k)}</b><span>${esc(state.sessions[k].day)} ${esc((dayOf(state.sessions[k].day)||{}).name)}</span><em>${Object.values(state.sessions[k].entries||{}).filter(e=>!e.skipped).length} lifts${Object.values(state.sessions[k].entries||{}).some(e=>e.skipped)?' · '+Object.values(state.sessions[k].entries).filter(e=>e.skipped).length+' skipped':''}${state.sessions[k].home?' · at home':''}</em></button>`).join('')}</div>`:'<p class="sub">No sessions saved yet. Your first save appears here and feeds the heat map and the coach tab.</p>'}</section>`;
+  h+=restCard();
   root.innerHTML=h;
+}
+/* sick and rest days: what is marked, and a way to mark or clear a range of past days */
+function restCard(){
+  const R=state.rr,days=dateSpan(R.from,R.to),tdy=todayStr(),ranges=restRanges().slice(-4).reverse();
+  const n=days.length,pre=(k,l)=>`<button type="button" class="chipbtn${R.to===tdy&&R.from===addDays(tdy,1-k)?' on':''}" data-rpre="${k}">${l}</button>`;
+  return`<section class="card restcard"><h3 class="sec">Sick or time off</h3>
+  <p class="sub">Mark days you could not train. They show in your log and stats as sick, not as missed workouts, and the plan picks up where you left off.</p>
+  ${ranges.length?`<div class="recent">${ranges.map(r=>`<button class="rbtn" type="button" data-rrange="${r.from}|${r.to}"><b>${r.n>1?fmtDate(r.from)+' to '+fmtDate(r.to):fmtDate(r.from)}</b><span>${RESTNAME[r.kind]}</span><em>${plural(r.n,'day')}</em></button>`).join('')}</div>`:''}
+  <div class="rpre">${pre(3,'Last 3 days')}${pre(7,'Last 7 days')}${pre(14,'Last 14 days')}</div>
+  <div class="row rrange"><label class="fld"><span>From</span><input type="date" id="f-rfrom" value="${esc(R.from)}" max="${tdy}"></label><label class="fld"><span>To</span><input type="date" id="f-rto" value="${esc(R.to)}" max="${tdy}"></label></div>
+  <div class="actions"><button class="btn primary" type="button" id="b-rsick"${n?'':' disabled'}>${n?'Mark '+plural(n,'day')+' sick':'Pick a range'}</button><button class="btn" type="button" id="b-rrest"${n?'':' disabled'}>Mark rest</button><button class="btn ghost" type="button" id="b-rclear"${n?'':' disabled'}>Clear</button></div>
+  ${n?'':'<p class="sub">Choose a start date on or before the end date, up to 60 days.</p>'}</section>`;
 }
 
 function renderPlan(){
@@ -482,8 +590,10 @@ function sessStats(s){let sets=0,vol=0;for(const id in(s.entries||{})){for(const
 function weightPts(){return Object.keys(state.sessions).sort().map(k=>state.sessions[k]).filter(s=>s.bw!==''&&s.bw!=null&&Number(s.bw)>0).map(s=>({d:s.date,w:Number(s.bw)}));}
 function weekStreak(){
   const wk=new Set(realList().map(s=>mondayOf(s.date)));if(!wk.size)return 0;
-  let c=mondayOf(todayStr());if(!wk.has(c))c=addDays(c,-7);
-  let n=0;while(wk.has(c)){n++;c=addDays(c,-7);}return n;
+  /* a week with a sick or rest day and no workout is a pause: it neither counts nor breaks the streak */
+  const off=new Set(restDates().map(mondayOf));
+  let c=mondayOf(todayStr());if(!wk.has(c)&&!off.has(c))c=addDays(c,-7);
+  let n=0;while(wk.has(c)||off.has(c)){if(wk.has(c))n++;c=addDays(c,-7);}return n;
 }
 const AR={'Week':1,'Month':5,'Quarter':13,'6M':26,'Year':53};
 function activityHtml(){
@@ -494,19 +604,20 @@ function activityHtml(){
   const start=isMonth?mondayOf(monthStart):addDays(mondayOf(today),-(W-1)*7),from=isMonth?monthStart:start;
   const tot={};realList().forEach(s=>{const e=effort(s);tot[s.date]=Object.keys(e).reduce((x,m)=>x+e[m],0);});
   const inR=Object.keys(tot).filter(d=>d>=from&&d<=today);
+  const rk=restDates().filter(d=>d>=from&&d<=today).map(d=>restAt(d)),nSick=rk.filter(x=>x==='sick').length,nRest=rk.length-nSick;
   const period=isMonth?'in '+new Date(monthStart+'T12:00:00').toLocaleString('en',{month:'long'}):state.ar==='Week'?'this week':'in this period';
-  const sum=`<p class="sub actsum">${inR.length} workout${inR.length===1?'':'s'} · ${Math.round(inR.reduce((x,d)=>x+tot[d],0))} effective sets ${period}</p>`;
+  const sum=`<p class="sub actsum">${inR.length} workout${inR.length===1?'':'s'} · ${Math.round(inR.reduce((x,d)=>x+tot[d],0))} effective sets ${period}${nSick?' · '+plural(nSick,'sick day'):''}${nRest?' · '+plural(nRest,'rest day'):''}</p>`;
   const lvl=v=>v<=0?0:v<8?1:v<14?2:v<20?3:4;
   const seg=`<div class="seg" role="group" aria-label="Activity period">${Object.keys(AR).map(k=>`<button data-ar="${k}" class="${state.ar===k?'on':''}">${k}</button>`).join('')}</div>`;
-  const legend='<div class="scale"><span>Less</span><i class="cell l0"></i><i class="cell l1"></i><i class="cell l2"></i><i class="cell l3"></i><i class="cell l4"></i><span>More</span></div>';
+  const legend='<div class="scale"><span>Less</span><i class="cell l0"></i><i class="cell l1"></i><i class="cell l2"></i><i class="cell l3"></i><i class="cell l4"></i><span>More</span><span class="idl"><i class="cell sick"></i>Sick</span><span class="idl"><i class="cell rest"></i>Rest</span></div>';
   if(isMonth||state.ar==='Week'){
     let c='<div class="cal">'+['Mo','Tu','We','Th','Fr','Sa','Su'].map(x=>`<b>${x}</b>`).join('');
     for(let r=0;r<W;r++)for(let k=0;k<7;k++){
       const d=addDays(start,r*7+k);
       if(isMonth&&d.slice(0,7)!==monthStart.slice(0,7)){c+='<i class="cd fut"></i>';continue;}
       if(d>today){c+=`<i class="cd fut">${isMonth?Number(d.slice(8)):''}</i>`;continue;}
-      const v=tot[d]||0;
-      c+=`<i class="cd l${lvl(v)}${d===today?' today':''}" title="${d}${v?' · '+v.toFixed(0)+' sets':''}">${Number(d.slice(8))}${v?`<small>${Math.round(v)}</small>`:''}</i>`;
+      const v=tot[d]||0,rz=v?null:restAt(d);
+      c+=`<i class="cd l${lvl(v)}${rz?' '+rz:''}${d===today?' today':''}" title="${d}${v?' · '+v.toFixed(0)+' sets':rz?' · '+RESTNAME[rz].toLowerCase()+' day':''}">${Number(d.slice(8))}${v?`<small>${Math.round(v)}</small>`:rz?`<small>${rz}</small>`:''}</i>`;
     }
     return seg+c+'</div>'+sum+legend;
   }
@@ -517,8 +628,8 @@ function activityHtml(){
     for(let r=0;r<7;r++){
       const d=addDays(first,r);
       if(d>today){cells+='<i class="cell fut"></i>';continue;}
-      const v=tot[d]||0;
-      cells+=`<i class="cell l${lvl(v)}${d===today?' today':''}" title="${d}${v?' · '+v.toFixed(0)+' sets':''}"></i>`;
+      const v=tot[d]||0,rz=v?null:restAt(d);
+      cells+=`<i class="cell l${lvl(v)}${rz?' '+rz:''}${d===today?' today':''}" title="${d}${v?' · '+v.toFixed(0)+' sets':rz?' · '+RESTNAME[rz].toLowerCase()+' day':''}"></i>`;
     }
   }
   return seg+`<div class="actlab" style="--w:${W}">${lab}</div><div class="heatgrid" style="--w:${W}">${cells}</div>`+sum+legend;
@@ -550,6 +661,11 @@ function progressHtml(){
     const d=r.p.map((q,i)=>(i?'L':'M')+(i/(r.p.length-1)*60).toFixed(1)+' '+(16-(q.v-lo)/sp*14).toFixed(1)).join('');
     return`<div class="prow"><b>${r.n}</b><svg viewBox="0 0 60 18" aria-hidden="true"><path d="${d}"/></svg><em class="${r.pc>=0?'up':'dn'}">${r.pc>=0?'+':''}${r.pc.toFixed(0)}%</em></div>`;}).join('')}</div><p class="sub">Estimated 1-rep max, first vs latest session.</p>`;
 }
+/* days marked sick or rest since the last workout: the plan is paused, nothing in it was skipped */
+function pausedNote(list){
+  const last=list.length?list[list.length-1].date:'',n=restDates().filter(d=>d>last&&d<=todayStr()).length;
+  return n?`<small class="resume">Paused for ${plural(n,'sick or rest day')}. Nothing skipped.</small>`:'';
+}
 function renderStats(){
   const root=$('#tab-stats'),sess=activeSessions(),now=Date.now(),win=7;
   const H=heat(sess,now,win),list=realList(),mo=todayStr().slice(0,7);
@@ -558,7 +674,7 @@ function renderStats(){
     const a=H[m].sets<=0?0:clamp(.18+.82*H[m].sets/Math.max(BAND[m][1],6),.18,1);
     return a===0?'var(--idle)':`color-mix(in srgb,var(--clay) ${Math.round(a*100)}%,var(--idle))`;
   };
-  let h=`<section class="hd"><h2>Stats</h2><p class="sub">Progress &amp; history</p><div class="next"><div><span>Next up</span><b>${(()=>{const d=DAYS.find(x=>x.id===suggestedDay());return d.id+' · '+d.name;})()}</b></div><button class="cta" data-tab="log">Start session</button></div></section>
+  let h=`<section class="hd"><h2>Stats</h2><p class="sub">Progress &amp; history</p><div class="next"><div><span>Next up</span><b>${(()=>{const d=DAYS.find(x=>x.id===suggestedDay());return d.id+' · '+d.name;})()}</b>${pausedNote(list)}</div><button class="cta" data-tab="log">Start session</button></div></section>
   <div class="tiles"><div class="tile"><span>${icon('dumb')}Workouts</span><b>${list.length}</b></div><div class="tile"><span>${icon('cal')}This month</span><b>${list.filter(s=>s.date.slice(0,7)===mo).length}</b></div><div class="tile"><span>${icon('flame')}Week streak</span><b>${weekStreak()}</b></div><div class="tile"><span>${icon('scale')}Weight 30d</span><b>${wd===null?'–':(wd>0?'+':'')+wd.toFixed(1)+' kg'}</b></div></div>
   <section class="card"><h3 class="sec">Sets trained · last 7 days</h3>
   ${state.real?'':'<p class="banner">Sample week shown on the body map. Save your first session in the Log tab and this switches to your own data.</p>'}
@@ -575,7 +691,7 @@ function renderStats(){
   const nd=Math.min(win,14),days=[];for(let i=nd-1;i>=0;i--)days.push(addDays(todayStr(),-i));
   const eff={};days.forEach(dd=>{eff[dd]=sess[dd]?effort(sess[dd]):null;});
   h+=`<details class="card dd"><summary>Day by day · last ${nd} days</summary><div class="mx" style="--cols:${days.length}"><div class="mh"></div>${days.map(dd=>`<div class="mh">${wdOf(dd).slice(0,2)}<small>${dd.slice(8)}</small></div>`).join('')}
-  <div class="mh lab">Session</div>${days.map(dd=>`<div class="mc ses${sess[dd]?' on':''}">${sess[dd]?esc(sess[dd].day):'rest'}</div>`).join('')}
+  <div class="mh lab">Session</div>${days.map(dd=>`<div class="mc ses${sess[dd]&&!restOf(sess[dd])?' on':''}${restOf(sess[dd])?' '+restOf(sess[dd]):''}">${restOf(sess[dd])||(sess[dd]?esc(sess[dd].day):'rest')}</div>`).join('')}
   ${Object.keys(MUSCLES).map(m=>`<div class="mh lab">${MUSCLES[m]}</div>${days.map(dd=>{const v=eff[dd]?(eff[dd][m]||0):0;return`<div class="mc" style="${v?`background:color-mix(in srgb,var(--accent) ${Math.round(clamp(.2+v/8,.2,1)*100)}%,transparent)`:''}" title="${v?v.toFixed(1)+' sets':''}">${v>=.5?Math.round(v):(v?'·':'')}</div>`;}).join('')}`).join('')}</div>
   <p class="sub">Numbers are effective hard sets that day. Recovery times assume 36 to 72 hours depending on the muscle and how many sets you did.</p></details>`;
   root.innerHTML=h;
@@ -624,6 +740,8 @@ function summaryText(){
     out.push(s.date+' '+s.day+(s.home?' at home':'')+(s.bw?' bw '+s.bw+'kg':'')+(s.notes?' | '+s.notes:''));
     for(const id in s.entries){const ex=exById(id);if(ex){const al=altOf(ex,s.entries[id]);out.push(s.entries[id].skipped?'  '+ex.n+': skipped':'  '+(al?al.n+(al.home?' (home version of ':' (alternative to ')+ex.n+')':ex.n)+': '+s.entries[id].sets.map(x=>x.kg+'x'+x.reps).join(', ')+(s.entries[id].rpe?' RPE '+s.entries[id].rpe:''));}}
   });
+  const rr=restRanges().filter(r=>r.to>=since);
+  if(rr.length)out.push('No workout expected (plan paused, nothing skipped): '+rr.map(r=>RESTNAME[r.kind].toLowerCase()+' '+(r.n>1?r.from+' to '+r.to:r.from)).join('; '));
   return out.join('\n')||'No sessions saved in the last 14 days.';
 }
 
@@ -652,6 +770,12 @@ document.addEventListener('click',e=>{
     const nb=$(t.dataset.skip!==undefined?'[data-unskip="'+id+'"]':'[data-skip="'+id+'"]');if(nb)nb.focus({preventScroll:true});
     return;
   }
+  if(t.id==='b-sick'){toggleSick();return;}
+  if(t.id==='b-rsick'){markRange('sick');return;}
+  if(t.id==='b-rrest'){markRange('rest');return;}
+  if(t.id==='b-rclear'){clearRange();return;}
+  if(t.dataset.rpre){const k=Number(t.dataset.rpre);state.rr={from:addDays(todayStr(),1-k),to:todayStr()};const y=window.scrollY;renderLog();window.scrollTo(0,y);return;}
+  if(t.dataset.rrange){const p=t.dataset.rrange.split('|');state.rr={from:p[0],to:p[1]};const y=window.scrollY;renderLog();window.scrollTo(0,y);return;}
   if(t.id==='b-home'){const on=!state.draft.home;setHome(state.draft,on);state.dirty=true;scheduleAuto();const y=window.scrollY;renderLog();window.scrollTo(0,y);const b=$('#b-home');if(b)b.focus({preventScroll:true});toast(on?'Home versions for today':'Back to the gym lifts');return;}
   if(t.dataset.alt!==undefined){const p=t.dataset.alt.split('|'),en=state.draft.entries[p[0]]||(state.draft.entries[p[0]]={});if(p[1])en.alt=p[1];else delete en.alt;en.sets=[];delete en.rpe;state.dirty=true;scheduleAuto();const y=window.scrollY;renderLog();window.scrollTo(0,y);return;}
   if(t.dataset.day){const ex=state.sessions[state.date];if(ex&&ex.day===t.dataset.day){initDraft(state.date);}else{const bw=state.draft.bw;state.draft=blankDraft(state.date,t.dataset.day);state.draft.bw=bw;state.dirty=false;}renderLog();return;}
@@ -675,6 +799,11 @@ document.addEventListener('input',e=>{
   }
 });
 document.addEventListener('change',e=>{
+  if((e.target.id==='f-rfrom'||e.target.id==='f-rto')&&DATE_RE.test(e.target.value)){
+    const k=e.target.id==='f-rfrom'?'from':'to';state.rr[k]=e.target.value;
+    if(state.rr.from>state.rr.to)state.rr[k==='from'?'to':'from']=e.target.value;
+    const y=window.scrollY;renderLog();window.scrollTo(0,y);return;
+  }
   if(e.target.id==='f-date'&&e.target.value){
     state.draft=null;initDraft(e.target.value);renderLog();
   }
