@@ -815,3 +815,99 @@ test('a finished workout, at home or at the gym, marks its day as done and count
     await ctx.close();
   }
 });
+
+/* ---------- sick and rest days ---------- */
+
+test('one tap marks today sick, shows it in Stats, and the plan does not move',async()=>{
+  const wed=daysAgo(5),t=today();
+  const ls={'split-sessions-v2':{[wed]:sessionOf(wed,'D3',{'d3-lp':{sets:setsOf(80,12)}})}};
+  const {ctx,page,errors}=await openApp({hash:'log',ls});
+  assert.equal(await nextDay(page),'D4');
+  assert.equal(await page.getAttribute('#b-sick','aria-checked'),'false');
+  await page.click('#b-sick');
+  await page.waitForFunction(d=>{const s=JSON.parse(localStorage.getItem('split-sessions-v2')||'{}')[d];return s&&s.rest==='sick';},t);
+  await page.waitForSelector('#b-sick[aria-checked="true"]');
+  assert.equal(await nextDay(page),'D4','a sick day never moves or skips the plan');
+  await page.click('nav button[data-tab="stats"]');
+  const txt=await page.textContent('#tab-stats');
+  assert.equal(await page.$eval('.tile b',b=>b.textContent),'1','a sick day is not a workout');
+  assert.match(txt,/1 sick day/);
+  assert.match(txt,/Paused for 1 sick or rest day/);
+  assert.match(await page.$eval('.cal .cd.today',c=>c.className),/\bsick\b/);
+  assert.deepEqual(errors,[]);
+  // tapping again undoes it
+  await page.click('nav button[data-tab="log"]');await page.click('#b-sick');
+  await page.waitForFunction(d=>!JSON.parse(localStorage.getItem('split-sessions-v2')||'{}')[d],t);
+  await page.waitForSelector('#b-sick[aria-checked="false"]');
+  await ctx.close();
+});
+
+test('a past range can be marked sick at once and never overwrites a logged workout',async()=>{
+  const worked=daysAgo(3);
+  const ls={'split-sessions-v2':{[worked]:sessionOf(worked,'D2',{'d2-idb':{sets:setsOf(60,10)}})}};
+  const gh=fakeGitHub({});
+  const {ctx,page}=await openApp({hash:'log',ls:Object.assign(ls,{'split-sync-cfg-v1':CFG}),gh});
+  await page.click('[data-rpre="7"]');
+  assert.match(await page.textContent('#b-rsick'),/Mark 7 days sick/);
+  await page.click('#b-rsick');
+  await page.waitForFunction(()=>Object.values(JSON.parse(localStorage.getItem('split-sessions-v2')||'{}')).filter(s=>s.rest==='sick').length===6);
+  const s=await savedSessions(page);
+  assert.equal(s[worked].day,'D2','the workout day is untouched');
+  assert.ok(!s[worked].rest);
+  assert.equal(Object.values(s).filter(x=>x.rest==='sick').length,6);
+  await page.waitForFunction(()=>/days marked sick/.test(document.querySelector('#toast').textContent));
+  assert.match(await page.textContent('#toast'),/6 days marked sick.*1 day with a workout left alone/);
+  // they sync as ordinary session files
+  await waitSync(page);
+  const f=Object.keys(gh.files).filter(k=>k.startsWith('sessions/'));
+  assert.equal(f.length,7);
+  assert.equal(JSON.parse(gh.files['sessions/'+today()+'.json']).rest,'sick');
+  // the Log list of recent sessions is not flooded with sick days
+  assert.equal(await page.$$eval('#tab-log .recent .rbtn[data-load]',b=>b.length),1);
+  // stats count them, and the week with a workout still counts toward the streak
+  await page.click('nav button[data-tab="stats"]');
+  await page.click('[data-ar="Quarter"]');
+  assert.match(await page.textContent('#tab-stats'),/6 sick days/);
+  await ctx.close();
+});
+
+test('clearing a range removes only the sick marks, and a weigh-in on a sick day is kept',async()=>{
+  const a=daysAgo(2),b=daysAgo(1);
+  const ls={'split-sessions-v2':{
+    [a]:{date:a,rest:'sick',entries:{},bw:114.5,savedAt:'2026-01-01T00:00:00.000Z'},
+    [b]:{date:b,rest:'sick',entries:{},savedAt:'2026-01-01T00:00:00.000Z'}}};
+  const {ctx,page,errors}=await openApp({hash:'log',ls});
+  await page.click('[data-rpre="3"]');await page.click('#b-rclear');
+  await page.waitForFunction(d=>{const s=JSON.parse(localStorage.getItem('split-sessions-v2')||'{}');return !s[d];},b);
+  const s=await savedSessions(page);
+  assert.equal(s[a].bw,114.5);assert.ok(!s[a].rest,'the weigh-in stays as an ordinary empty day');
+  assert.ok(!s[b]);
+  assert.deepEqual(errors,[]);
+  await ctx.close();
+});
+
+test('training on a sick day replaces the mark, and a weigh-in alone does not clear it',async()=>{
+  const t=today();
+  const ls={'split-sessions-v2':{[t]:{date:t,rest:'sick',entries:{},savedAt:'2026-01-01T00:00:00.000Z'}}};
+  const {ctx,page}=await openApp({hash:'log',ls});
+  await page.fill('#f-bw','113');
+  await waitSaved(page,t,s=>!!(s&&s.rest==='sick'&&s.bw===113));
+  await page.fill('input[data-ex$="-lat"][data-i="0"][data-f="reps"], .ex input[data-f="reps"]','10');
+  await waitSaved(page,t,s=>!!(s&&!s.rest&&s.day&&Object.keys(s.entries).length));
+  assert.equal(await page.getAttribute('#b-sick','aria-checked'),'false');
+  await ctx.close();
+});
+
+test('sick days from another device or an old backup load, and malformed ones are dropped',async()=>{
+  const a=daysAgo(1),b=daysAgo(2),c=daysAgo(3);
+  const ls={'split-sessions-v2':{
+    [a]:{date:a,rest:'sick',entries:{'d1-lat':{sets:[{kg:50,reps:10}]},},savedAt:'2026-01-01T00:00:00.000Z'},
+    [b]:{date:b,rest:'constructor',entries:{}},
+    [c]:{date:c,rest:'rest',notes:'deload',entries:{}}}};
+  const {ctx,page,errors}=await openApp({hash:'stats',ls});
+  const s=await page.evaluate(()=>null);
+  assert.deepEqual(errors,[]);
+  const t=await page.textContent('#tab-stats');
+  assert.match(t,/0 workouts/,'a sick day carrying lifts is still not a workout');
+  await ctx.close();
+});

@@ -10,7 +10,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-title" content="Split"><meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="theme-color" id="tc" content="#faf9f5">
-<script src="theme.js?v=2026-11-20.214914"></script>
+<script src="theme.js?v=2026-12-04.130454"></script>
 <style>
 /* Layout: one narrow column, sticky header, bottom tab bar. Palette: graphite with indigo accent; heat uses its own red-to-green scale. */
 /* Look: warm paper, clay accent, serif display + system sans, quiet hairline cards (follows the iPhone light/dark setting) */
@@ -428,6 +428,23 @@ dialog#settings{margin:calc(env(safe-area-inset-top,0px) + 32px) auto auto;max-h
 .tag.home{border-color:var(--good);color:var(--good)}
 .exbody.noimg{grid-template-columns:1fr}
 .btn.backgym{margin-top:10px;min-height:40px;padding:8px 16px;font-size:14px}
+/* sick and rest days */
+.sicksw[aria-checked="true"]{border-color:var(--warn)}
+.sicksw[aria-checked="true"] i{background:var(--warn)}
+.cell.sick,.cd.sick{background:color-mix(in srgb,var(--warn) 42%,var(--idle));color:var(--ink)}
+.cell.rest,.cd.rest{background:color-mix(in srgb,var(--muted) 24%,var(--idle));color:var(--ink)}
+.cd.sick small,.cd.rest small{font-size:9px;text-transform:uppercase;letter-spacing:.02em}
+.mc.ses.sick{background:color-mix(in srgb,var(--warn) 30%,transparent);color:var(--ink);font-weight:600}
+.mc.ses.rest{background:color-mix(in srgb,var(--muted) 20%,transparent);color:var(--ink)}
+.next .resume{display:block;margin-top:4px;font-size:12.5px;color:var(--warn);font-weight:500}
+.restcard .rpre{display:flex;gap:8px;flex-wrap:wrap;margin:12px 0 4px}
+.restcard .recent{margin-top:10px}
+.restcard .rrange{margin-top:8px}
+.restcard .actions{margin-top:12px}
+.restcard .actions .btn{min-height:44px}
+.restcard .btn[disabled]{opacity:.45}
+.chipbtn{border:1px solid var(--line);border-radius:999px;background:var(--inset);color:var(--ink);padding:8px 14px;min-height:40px;font:500 14px var(--sans)}
+.chipbtn.on{border-color:var(--warn);color:var(--warn)}
 /* no backdrop-filter support: bars go near-opaque so text under them stays readable */
 @supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))){
   html,html[data-scheme="light"]{--glass-bar:rgba(246,247,250,.96);--glass-sheet:rgba(246,247,250,.97)}
@@ -474,6 +491,6 @@ html[data-contrast="high"] body::before{display:none}
 <button data-tab="coach"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 7h12M8 12h12M8 17h12M4 7h.01M4 12h.01M4 17h.01"/></svg>Coach</button>
 </div></nav>
 <div id="toast" role="status" aria-live="polite"></div>
-<script src="split.js?v=2026-11-20.214914"></script>
+<script src="split.js?v=2026-12-04.130454"></script>
 </body>
 </html>

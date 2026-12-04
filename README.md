@@ -33,6 +33,8 @@ Each exercise shows a short animation of its start and end position, the form cu
 
 **Training at home?** Tap **Train at home** under the day buttons. Every lift swaps to a home version built for a pair of 5 kg dumbbells, 6, 8 and 12 kg kettlebells and bodyweight, with no bench. It applies to that day only: turn it off and the gym lifts come back, and the Gym busy list on each lift keeps working. Home lifts keep their own history, and a kettlebell lift moves up to the next bell you own.
 
+**Sick, or not training?** Tap **Sick today** on the Log tab, one tap, and tap again to undo. For days already gone, **Sick or time off** at the bottom of the Log tab marks a whole range at once (Last 3, 7 or 14 days, or pick the dates). Those days show on the Stats calendar as sick or rest, not as missed workouts. The plan pauses: the next day is still the one after your last real workout, and nothing is skipped. A week with only sick days does not break your week streak. A day that already has a workout is never touched.
+
 **Skipping a lift?** Tap **Skip today** under it. The lift is skipped for that day only: the plan and the other days stay as they are, and its next weight still follows your last real session. Tap **Undo skip** to bring it back.
 
 </td>
@@ -125,6 +127,8 @@ A session looks like this:
 ```
 
 `alt` means an alternative exercise was used instead of the planned one. `skipped` means the lift was skipped on that day only. A day where every lift was skipped, with no body weight or note, is not counted as a workout.
+
+A sick or rest day is a session file with no lifts: `{ "date": "2026-11-30", "rest": "sick", "entries": {}, "savedAt": "…" }` (`rest` is `sick` or `rest`, and it has no `day`). It is not a workout. Logging a real workout on that date replaces it.
 
 A coach file looks like this:
 
